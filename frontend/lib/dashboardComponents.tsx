@@ -1,3 +1,4 @@
+import { formatTimeControl } from "./timeControl";
 import * as preact from "preact";
 import * as vlens from "vlens";
 import * as core from "vlens/core";
@@ -660,6 +661,34 @@ export function GameExtremeSection({ sectionKey, title, subtitle, games, evalLab
 
 // ─── Stats Section ────────────────────────────────────────────────────────────
 
+function checkpointRate(record: BinaryPositionRecord) {
+  const total = record.yes + record.no;
+  return total ? `${Math.round(record.yes * 100 / total)}% (${record.yes}/${total})` : "—";
+}
+
+function PositionTrends({ trends }: { trends: server.PositionTrend[] }) {
+  return <section class="stats-section">
+    <h3>How long did you stay competitive?</h3>
+    <p class="section-subtitle">Each percentage counts games that stayed clear of a losing position through the indicated move. Games ending earlier count only if you had already been losing. Each window covers up to 50 analyzed games in the current filter.</p>
+    {trends.map(trend => {
+      const latest = trend.windows[trend.windows.length - 1];
+      const control = formatTimeControl(trend.timeControl) || "Unknown time control";
+      return <details key={trend.timeControl}>
+        <summary>{control} · Move 20: {checkpointRate(latest.records[1])}</summary>
+        <p>{trend.lossesWithPosition > 0 && `Median first losing move: ${trend.medianFirstLoss} across ${trend.lossesWithPosition} losses. `}
+          Losses with no losing position observed: {trend.lossesWithoutPosition}.</p>
+        <table class="stats-table">
+          <thead><tr><th>Window ending</th><th>Games</th><th>Move 10</th><th>Move 20</th><th>Move 30</th></tr></thead>
+          <tbody>{trend.windows.slice().reverse().map((w, i) => <tr key={i}>
+            <td>{new Date(w.endTime * 1000).toLocaleDateString()}</td><td>{w.games}</td>
+            {w.records.map((r, j) => <td key={j}>{checkpointRate(r)}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </details>;
+    })}
+  </section>;
+}
+
 export function StatsSection({ stats, comparisonStats, comparisonLabel, ratingHistory, winRateTrend, accuracyTrend, streaks, missedWins, savedGames, state }: {
   stats: GetGameStatsResponse | null;
   comparisonStats: GetGameStatsResponse | null;
@@ -676,6 +705,7 @@ export function StatsSection({ stats, comparisonStats, comparisonLabel, ratingHi
   return (
     <>
       <StreaksSection streaks={streaks} />
+      {!!stats?.positionTrends?.length && <PositionTrends trends={stats.positionTrends} />}
       {ratingHistory && ratingHistory.points?.length > 0 && <RatingChart ratingHistory={ratingHistory} state={state} />}
       {winRateTrend && winRateTrend.buckets?.length > 0 && <WinRateChart winRateTrend={winRateTrend} />}
       {accuracyTrend && accuracyTrend.points?.length > 0 && <AccuracyTrendChart accuracyTrend={accuracyTrend} />}

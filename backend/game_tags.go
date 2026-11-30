@@ -52,6 +52,7 @@ func DefaultGameTagThresholds() GameTagThresholds {
 }
 
 type GameTagMetrics struct {
+	LastWhiteEval        float64
 	MaxWhiteEval         float64
 	MaxBlackEval         float64
 	LargestSwing         float64
@@ -86,6 +87,23 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 		userWonOpening, opponentWonOpening = opponentWonOpening, userWonOpening
 	}
 	timedOut := strings.Contains(strings.ToLower(endReason), "timeout") || strings.Contains(strings.ToLower(endReason), "time")
+	if timedOut && (result == "win" || result == "loss") {
+		final := tagged.Metrics.LastWhiteEval
+		if userColor == "black" {
+			final = -final
+		}
+		threshold := DefaultGameTagThresholds().PracticalWinningEval
+		position := "competitive"
+		if final >= threshold {
+			position = "winning"
+		} else if final <= -threshold {
+			position = "losing"
+		}
+		if result == "loss" {
+			return GameStory{"time_loss", "Lost on time", "Your clock expired. Your last analyzed position was " + position + ".", 52}
+		}
+		return GameStory{"time_win", "Won on time", "Your opponent's clock expired. Your last analyzed position was " + position + ".", 76}
+	}
 	earlyMate := false
 	for _, move := range evals {
 		if move.IsMate && move.MoveNumber <= 20 && ((userColor == "white" && move.MateIn > 0) || (userColor == "black" && move.MateIn < 0)) {
@@ -98,8 +116,6 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 		switch {
 		case earlyMate:
 			return GameStory{"early_checkmate", "Early checkmate", "A decisive attack ended the game before move 20.", 98}
-		case timedOut && opponentHadWin:
-			return GameStory{"time_win", "Time swindle", "You turned a losing position around on the clock.", 76}
 		case hasGameTag(tagged.Tags, string(TagGradualOutplay)):
 			return GameStory{"slow_outplay", "Slow outplay", "No single blunder decided it; your advantage grew steadily.", 94}
 		case userWonOpening:
@@ -114,8 +130,6 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 	}
 	if result == "loss" {
 		switch {
-		case timedOut && userHadWin:
-			return GameStory{"time_loss", "Time loss", "You had a winning position, but the clock changed the result.", 52}
 		case userHadWin:
 			return GameStory{"failed_conversion", "Failed conversion", "You did the hard part and reached a winning position, but did not convert it.", 58}
 		case opponentWonOpening:
@@ -201,6 +215,29 @@ func TagGameFromEvals(result string, evals []MoveAnalysis, thresholds GameTagThr
 	return TagGameFromSeries(result, vals, moves, thresholds)
 }
 
+// Record the start of the earliest qualifying run, including a run that
+// first qualified via a spike and subsequently met the duration threshold.
+type winningRun struct {
+	length, firstPly int
+}
+
+func (run *winningRun) observe(eval float64, ply int, t GameTagThresholds) {
+	if eval < t.PracticalWinningEval {
+		run.length = 0
+		return
+	}
+	run.length++
+	start := ply
+	if run.length == t.PracticalWinningPlies {
+		start = ply - run.length + 1
+	} else if eval < t.ImmediateWinningEval {
+		return
+	}
+	if run.firstPly == 0 || start < run.firstPly {
+		run.firstPly = start
+	}
+}
+
 func TagGameFromSeries(result string, whiteEvals []float64, moveNumbers []int, t GameTagThresholds) GameTagResult {
 	if len(whiteEvals) == 0 {
 		return GameTagResult{Tags: []string{string(TagOpeningNeutral)}}
@@ -213,17 +250,13 @@ func TagGameFromSeries(result string, whiteEvals []float64, moveNumbers []int, t
 	}
 	m := GameTagMetrics{MaxBlackEval: math.MaxFloat64 * -1}
 	tags := map[GameTag]bool{}
-	whiteHadWin := false
-	blackHadWin := false
-	wRun := 0
-	bRun := 0
+	var whiteRun, blackRun winningRun
 	crosses := 0
 	zone := 0
 	largestSwingAfter := 0.0
 	largestSwingIdx := -1
 	earlyBlunder := false
 	lateBlunder := false
-	firstSustainMove := 0
 
 	for i, v := range whiteEvals {
 		if v > m.MaxWhiteEval {
@@ -232,36 +265,8 @@ func TagGameFromSeries(result string, whiteEvals []float64, moveNumbers []int, t
 		if -v > m.MaxBlackEval {
 			m.MaxBlackEval = -v
 		}
-		if v >= t.ImmediateWinningEval {
-			whiteHadWin = true
-		}
-		if v <= -t.ImmediateWinningEval {
-			blackHadWin = true
-		}
-		if v >= t.PracticalWinningEval {
-			wRun++
-		} else {
-			wRun = 0
-		}
-		if v <= -t.PracticalWinningEval {
-			bRun++
-		} else {
-			bRun = 0
-		}
-		if !whiteHadWin && wRun >= t.PracticalWinningPlies {
-			whiteHadWin = true
-			m.FirstWhiteWinningPly = i + 1
-			if firstSustainMove == 0 {
-				firstSustainMove = moveNumbers[i]
-			}
-		}
-		if !blackHadWin && bRun >= t.PracticalWinningPlies {
-			blackHadWin = true
-			m.FirstBlackWinningPly = i + 1
-			if firstSustainMove == 0 {
-				firstSustainMove = moveNumbers[i]
-			}
-		}
+		whiteRun.observe(v, i+1, t)
+		blackRun.observe(-v, i+1, t)
 
 		z := 0
 		if v >= t.StableSwingThreshold {
@@ -296,6 +301,17 @@ func TagGameFromSeries(result string, whiteEvals []float64, moveNumbers []int, t
 		}
 	}
 
+	m.FirstWhiteWinningPly = whiteRun.firstPly
+	m.FirstBlackWinningPly = blackRun.firstPly
+	whiteHadWin := whiteRun.firstPly > 0
+	blackHadWin := blackRun.firstPly > 0
+	firstSustainMove := 0
+	for _, ply := range []int{whiteRun.firstPly, blackRun.firstPly} {
+		if ply > 0 && (firstSustainMove == 0 || moveNumbers[ply-1] < firstSustainMove) {
+			firstSustainMove = moveNumbers[ply-1]
+		}
+	}
+
 	if whiteHadWin {
 		tags[TagWhiteHadWin] = true
 	}
@@ -307,6 +323,7 @@ func TagGameFromSeries(result string, whiteEvals []float64, moveNumbers []int, t
 	}
 
 	finalEval := whiteEvals[len(whiteEvals)-1]
+	m.LastWhiteEval = finalEval
 	whiteLosingAtSomePoint := blackHadWin
 	blackLosingAtSomePoint := whiteHadWin
 	switch result {

@@ -1,3 +1,4 @@
+import { formatTimeControl } from "../lib/timeControl";
 import * as preact from "preact";
 import * as vlens from "vlens";
 import * as rpc from "vlens/rpc";
@@ -47,25 +48,6 @@ function backRouteFromGameRoute(route: string): string {
   return params.get("from") || lastGamesRoute;
 }
 
-function formatTimeControl(timeControl: string): string {
-  const match = timeControl.match(/^(\d+)(?:\+(\d+))?$/);
-  if (!match) return timeControl;
-
-  const baseSeconds = Number(match[1]);
-  const incrementSeconds = match[2] ? Number(match[2]) : 0;
-
-  if (!Number.isFinite(baseSeconds) || !Number.isFinite(incrementSeconds)) {
-    return timeControl;
-  }
-
-  const baseLabel = baseSeconds >= 60
-    ? Number.isInteger(baseSeconds / 60)
-      ? String(baseSeconds / 60)
-      : (baseSeconds / 60).toFixed(1).replace(/\.0$/, "")
-    : `${baseSeconds}s`;
-
-  return `${baseLabel}+${incrementSeconds}`;
-}
 
 export async function fetch(route: string, prefix: string) {
   if (!(await ensureAuthInFetch())) {
@@ -284,7 +266,7 @@ function GameTags({ tags }: { tags: string[] }) {
   );
 }
 
-function GameStoryCard({ story }: { story: server.GameStory }) {
+function GameStoryCard({ story, position }: { story: server.GameStory; position?: server.PositionHistory }) {
   return (
     <div class="game-story-card">
       <div class="game-story-score" style={`--story-score: ${story.score * 3.6}deg`}>
@@ -294,6 +276,9 @@ function GameStoryCard({ story }: { story: server.GameStory }) {
         <span class="game-story-eyebrow">How this game went</span>
         <h3>{story.title}</h3>
         <p>{story.description}</p>
+        {position && <p>{position.firstLosingMove
+          ? `First losing position on move ${position.firstLosingMove}.${position.recovered ? " You later recovered." : ""}`
+          : "No losing position observed in the analysis."}</p>}
       </div>
     </div>
   );
@@ -670,7 +655,7 @@ function AnalysisPanel({
   // ANALYSIS_DONE
   return (
     <div class="analysis-panel">
-      {detail.story && <GameStoryCard story={detail.story} />}
+      {detail.story && <GameStoryCard story={detail.story} position={detail.position} />}
       {detail.tags && detail.tags.length > 0 && <GameTags tags={detail.tags} />}
       <AccuracyBars white={detail.whiteAccuracy} black={detail.blackAccuracy} />
       {detail.moves && detail.moves.length > 0 && <PhaseAccuracyBreakdown moves={detail.moves} />}
