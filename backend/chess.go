@@ -214,9 +214,10 @@ type TaggedRecords struct {
 }
 
 type GetGameStatsResponse struct {
-	Overall       TimeClassRecord            `json:"overall"`
-	ByClass       map[string]TimeClassRecord `json:"byClass"`
-	TaggedRecords TaggedRecords              `json:"taggedRecords"`
+	PositionTrends []PositionTrend            `json:"positionTrends"`
+	Overall        TimeClassRecord            `json:"overall"`
+	ByClass        map[string]TimeClassRecord `json:"byClass"`
+	TaggedRecords  TaggedRecords              `json:"taggedRecords"`
 }
 
 type GameFilter struct {
@@ -417,6 +418,7 @@ type MoveAnalysisItem struct {
 }
 
 type GetGameDetailResponse struct {
+	Position       *PositionHistory   `json:"position,omitempty"`
 	Game           RecentGameItem     `json:"game"`
 	Pgn            string             `json:"pgn"`
 	BoardSvg       string             `json:"boardSvg"`
@@ -770,6 +772,7 @@ func GetGameStats(ctx *vbeam.Context, req GameFilter) (resp GetGameStatsResponse
 	if authErr != nil || user.Id == 0 {
 		return
 	}
+	samples := make(map[string][]positionSample)
 	resp.ByClass = make(map[string]TimeClassRecord)
 	vbolt.IterateTerm(ctx.Tx, GamesByUserIdx, user.Id, func(gameId string, _ uint16) bool {
 		var game Game
@@ -791,10 +794,22 @@ func GetGameStats(ctx *vbeam.Context, req GameFilter) (resp GetGameStatsResponse
 				opponentHadWin := hadWinningPositionTag(tagRes.Tags, oppositeColor(game.UserColor))
 
 				recordTaggedPositionResult(&resp.TaggedRecords, game.Result, userHadWin, opponentHadWin)
+				if len(analysis.Moves) > 0 {
+					history := positionHistory(game.UserColor, analysis.Moves, tagRes.Metrics)
+					samples[game.TimeControl] = append(samples[game.TimeControl], positionSample{
+						id: game.Id, start: game.StartTime, completedMoves: (len(analysis.Moves) - 1) / 2,
+						firstLoss: history.FirstLosingMove, lost: game.Result == "loss",
+					})
+				}
 			}
 		}
 		return true
 	})
+	for control, games := range samples {
+		resp.PositionTrends = append(resp.PositionTrends, positionTrend(control, games))
+	}
+	sort.Slice(resp.PositionTrends, func(i, j int) bool { return resp.PositionTrends[i].TimeControl < resp.PositionTrends[j].TimeControl })
+
 	return
 }
 
@@ -2134,6 +2149,8 @@ func GetGameDetail(ctx *vbeam.Context, req GetGameDetailRequest) (resp GetGameDe
 	if status == AnalysisStatusDone && len(analysis.Moves) > 0 {
 		resp.Moves = convertMovesToSAN(pgn, analysis.Moves)
 		tagResult := TagGameFromEvals(gameOutcomeForUserGame(g), analysis.Moves, DefaultGameTagThresholds())
+		history := positionHistory(g.UserColor, analysis.Moves, tagResult.Metrics)
+		resp.Position = &history
 		resp.Tags = tagResult.Tags
 		story := ClassifyGame(g.Result, g.UserColor, g.EndReason, analysis.Moves, tagResult)
 		story = ModulateGameStoryScore(story, g.UserColor, analysis.WhiteAccuracy, analysis.BlackAccuracy, analysis.Moves)

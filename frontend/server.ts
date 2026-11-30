@@ -99,7 +99,22 @@ export interface GameFilter {
     until: number
 }
 
+export interface CheckpointWindow {
+    endTime: number
+    games: number
+    records: BinaryPositionRecord[]
+}
+
+export interface PositionTrend {
+    timeControl: string
+    windows: CheckpointWindow[]
+    lossesWithPosition: number
+    lossesWithoutPosition: number
+    medianFirstLoss: number
+}
+
 export interface GetGameStatsResponse {
+    positionTrends: PositionTrend[]
     overall: TimeClassRecord
     byClass: Record<string, TimeClassRecord>
     taggedRecords: TaggedRecords
@@ -143,7 +158,13 @@ export interface GetGameDetailRequest {
     gameId: string
 }
 
+export interface PositionHistory {
+    firstLosingMove: number
+    recovered: boolean
+}
+
 export interface GetGameDetailResponse {
+    position?: PositionHistory
     game: RecentGameItem
     pgn: string
     boardSvg: string
