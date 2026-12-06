@@ -46,7 +46,7 @@ func TestPositionWindows(t *testing.T) {
 
 func TestTimeoutUsesLatestPosition(t *testing.T) {
 	tags := TagGameFromSeries("white", []float64{-6, 0, 4}, nil, DefaultGameTagThresholds())
-	story := ClassifyGame("loss", "black", "timeout", nil, tags)
+	story := classifyGame("loss", "black", true, nil, tags)
 	if story.Category != "time_loss" || story.Description != "Your clock expired. Your last analyzed position was losing." {
 		t.Fatal(story)
 	}

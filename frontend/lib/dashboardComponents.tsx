@@ -124,7 +124,7 @@ export function analysisBadge(status: number, whiteAccuracy: number, blackAccura
 
 export function gameScoreBadge(game: RecentGameItem): preact.ComponentChild {
   if (!game.story) return <span class="muted-cell">—</span>;
-  return <span class="game-score-badge" title={`${game.story.title}: ${game.story.description}`}>{game.story.score}</span>;
+  return <span class="game-score-badge" title={`Performance score: ${game.story.score}/100. ${game.story.title}. ${game.story.description}`}>{game.story.score}</span>;
 }
 
 export function gameDetailRoute(gameId: string): string {
@@ -911,7 +911,7 @@ function OpeningGamesPanel({ explorerKey, state, filter }: {
           <>
             <table class="stats-table games-table opening-explorer-table">
               <thead>
-                <tr><th>Date</th><th>Opponent</th><th>Line</th><th>Result</th><th>Rating</th><th>Score</th><th>Analysis</th></tr>
+                <tr><th>Date</th><th>Opponent</th><th>Line</th><th>Result</th><th>Rating</th><th>Performance</th><th>Analysis</th></tr>
               </thead>
               <tbody>
                 {games.map(g => {
@@ -1215,7 +1215,7 @@ export function RecentGamesSection({ data, state }: {
         <table class="stats-table games-table">
           <thead>
             <tr>
-              <th>Date</th><th>Opponent</th><th>Color</th><th>Result</th><th>Opening</th><th>Rating</th><th>Score</th><th>Analysis</th><th>Brilliant</th>
+              <th>Date</th><th>Opponent</th><th>Color</th><th>Result</th><th>Opening</th><th>Rating</th><th>Performance</th><th>Analysis</th><th>Brilliant</th>
             </tr>
           </thead>
           <tbody>

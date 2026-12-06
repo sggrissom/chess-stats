@@ -129,13 +129,13 @@ func TestRecordTaggedPositionResultTracksTwoBinaryPositionRecords(t *testing.T) 
 func TestClassifyGameStories(t *testing.T) {
 	thr := DefaultGameTagThresholds()
 	failed := TagGameFromSeries("black", []float64{3.2, 3.4, 3.5, 3.7, 3.8, 3.9, 0, -4}, nil, thr)
-	story := ClassifyGame("loss", "white", "checkmated", nil, failed)
-	if story.Category != "failed_conversion" || story.Score != 58 {
+	story := classifyGame("loss", "white", false, nil, failed)
+	if story.Category != "failed_conversion" {
 		t.Fatalf("expected credit for a failed conversion, got %+v", story)
 	}
 
 	timeWin := TagGameFromSeries("white", []float64{-4, -4.2, -4.1, -4.3, -4.4, -4.5}, nil, thr)
-	story = ClassifyGame("win", "white", "win (opponent timeout)", nil, timeWin)
+	story = classifyGame("win", "white", true, nil, timeWin)
 	if story.Category != "time_win" {
 		t.Fatalf("expected a time swindle, got %+v", story)
 	}
@@ -144,71 +144,88 @@ func TestClassifyGameStories(t *testing.T) {
 func TestClassifyEarlyCheckmate(t *testing.T) {
 	evals := []MoveAnalysis{{MoveNumber: 12, IsMate: true, MateIn: 2}}
 	tagged := TagGameFromEvals("white", evals, DefaultGameTagThresholds())
-	story := ClassifyGame("win", "white", "win", evals, tagged)
-	if story.Category != "early_checkmate" || story.Score != 98 {
-		t.Fatalf("expected early mate to be the highest-value outcome, got %+v", story)
+	story := classifyGame("win", "white", false, evals, tagged)
+	if story.Category != "early_checkmate" {
+		t.Fatalf("expected an early checkmate story, got %+v", story)
 	}
 }
 
-func TestModulateGameStoryScoreRewardsAccuracyAndResistance(t *testing.T) {
-	base := GameStory{Category: "converted_win", Score: 80}
-	moves := make([]MoveAnalysis, 40)
+func TestGamePerformanceRewardsSustainedPlayOverSuddenMate(t *testing.T) {
+	quickMate := make([]MoveAnalysis, 20)
+	quickMate[19] = MoveAnalysis{MoveNumber: 10, Color: "black", IsMate: true, MateIn: -1}
+	sustainedWin := make([]MoveAnalysis, 50)
+	for i := 12; i < len(sustainedWin); i++ {
+		sustainedWin[i].Evaluation = -125
+		if i >= 42 {
+			sustainedWin[i].Evaluation = -400
+		}
+	}
+	quick := scoreGamePerformance("win", "black", false, 99, quickMate)
+	sustained := scoreGamePerformance("win", "black", false, 80, sustainedWin)
+	if quick >= 65 || sustained <= 75 || sustained <= quick {
+		t.Fatalf("expected strongest score for sustained play, got quick mate=%d sustained=%d", quick, sustained)
+	}
+}
+
+func TestGamePerformanceUsesBoardForTimeouts(t *testing.T) {
+	moves := make([]MoveAnalysis, 24)
 	for i := range moves {
-		moves[i] = MoveAnalysis{MoveNumber: i/2 + 1}
+		moves[i].Evaluation = -400
 	}
-
-	accurate := ModulateGameStoryScore(base, "white", 95, 95, moves)
-	poorOpponent := ModulateGameStoryScore(base, "white", 95, 40, moves)
-	poorUser := ModulateGameStoryScore(base, "white", 40, 95, moves)
-	if accurate.Score <= poorOpponent.Score {
-		t.Fatalf("accurate resistance should improve an otherwise similar game: accurate=%d poor opponent=%d", accurate.Score, poorOpponent.Score)
-	}
-	if poorOpponent.Score <= poorUser.Score {
-		t.Fatalf("user accuracy should carry more weight than opponent accuracy: poor opponent=%d poor user=%d", poorOpponent.Score, poorUser.Score)
-	}
-}
-
-func TestModulateGameStoryScoreRewardsUserBrilliants(t *testing.T) {
-	base := GameStory{Category: "tactical_win", Score: 70}
-	moves := []MoveAnalysis{
-		{MoveNumber: 12, Color: "white", Brilliant: true},
-		{MoveNumber: 13, Color: "black", Brilliant: true},
-		{MoveNumber: 14, Color: "white", Brilliant: true},
-	}
-
-	white := ModulateGameStoryScore(base, "white", -1, -1, moves)
-	black := ModulateGameStoryScore(base, "black", -1, -1, moves)
-	if white.Score != 86 || black.Score != 78 {
-		t.Fatalf("expected only the user's brilliants to count, got white=%d black=%d", white.Score, black.Score)
+	for _, tc := range []struct {
+		color, result, category string
+	}{
+		{"black", "loss", "time_loss"},
+		{"white", "win", "time_win"},
+	} {
+		game := Game{Result: tc.result, UserColor: tc.color, EndReason: "timeout"}
+		analysis := &GameAnalysis{Moves: moves}
+		tags := TagGameFromEvals(gameOutcomeForUserGame(game), moves, DefaultGameTagThresholds())
+		story := buildGameStory(game, analysis, tags)
+		boardResult := "loss"
+		if tc.color == "black" {
+			boardResult = "win"
+		}
+		want := scoreGamePerformance(boardResult, tc.color, false, 0, moves)
+		if story.Category != tc.category || story.Score != want {
+			t.Errorf("%s %s: got %+v, want %s with on-board score %d", tc.color, tc.result, story, tc.category, want)
+		}
 	}
 }
 
-func TestModulateGameStoryScoreUsesLengthWithoutTaxingEarlyMate(t *testing.T) {
-	base := GameStory{Category: "converted_win", Score: 80}
-	short := []MoveAnalysis{{MoveNumber: 8}}
-	long := []MoveAnalysis{{MoveNumber: 45}}
-	if got := ModulateGameStoryScore(base, "white", -1, -1, short).Score; got != 77 {
-		t.Fatalf("expected short-game adjustment, got %d", got)
+func TestGamePerformanceCreditsWinningChancesInLoss(t *testing.T) {
+	outplayed := make([]MoveAnalysis, 24)
+	missedWin := make([]MoveAnalysis, 24)
+	for i := range outplayed {
+		outplayed[i].Evaluation = -400
+		missedWin[i].Evaluation = -400
+		if i < 16 {
+			missedWin[i].Evaluation = 400
+		}
 	}
-	if got := ModulateGameStoryScore(base, "white", -1, -1, long).Score; got != 82 {
-		t.Fatalf("expected long-game adjustment, got %d", got)
-	}
-	earlyMate := GameStory{Category: "early_checkmate", Score: 98}
-	if got := ModulateGameStoryScore(earlyMate, "white", -1, -1, short).Score; got != 98 {
-		t.Fatalf("early mate should not receive the short-game tax, got %d", got)
+	converted := scoreGamePerformance("loss", "white", false, 0, outplayed)
+	missed := scoreGamePerformance("loss", "white", false, 0, missedWin)
+	if missed <= converted {
+		t.Fatalf("expected credit for reaching a winning position, got missed=%d outplayed=%d", missed, converted)
 	}
 }
 
-func TestModulateGameStoryScoreClampsToRange(t *testing.T) {
-	story := GameStory{Category: "tactical_win", Score: 95}
-	moves := []MoveAnalysis{
-		{MoveNumber: 40, Color: "white", Brilliant: true},
-		{MoveNumber: 41, Color: "white", Brilliant: true},
-		{MoveNumber: 42, Color: "white", Brilliant: true},
-		{MoveNumber: 43, Color: "white", Brilliant: true},
+func TestGamePerformanceRewardsUserAccuracyAndCapsBrilliants(t *testing.T) {
+	moves := make([]MoveAnalysis, 40)
+	base := scoreGamePerformance("draw", "white", false, 75, moves)
+	accurate := scoreGamePerformance("draw", "white", false, 100, moves)
+	if accurate <= base {
+		t.Fatalf("expected higher accuracy to improve the score, got %d vs %d", accurate, base)
 	}
-	if got := ModulateGameStoryScore(story, "white", 100, 100, moves).Score; got != 100 {
-		t.Fatalf("score should be capped at 100, got %d", got)
+	for i := range moves[:3] {
+		moves[i].Color = "white"
+		moves[i].Brilliant = true
+	}
+	if white := scoreGamePerformance("draw", "white", false, 75, moves); white != base+4 {
+		t.Errorf("expected a capped bonus for user brilliants, got %d", white)
+	}
+	if black := scoreGamePerformance("draw", "black", false, 75, moves); black != base {
+		t.Errorf("expected no bonus for the opponent’s brilliants, got %d", black)
 	}
 }
 

@@ -269,11 +269,11 @@ function GameTags({ tags }: { tags: string[] }) {
 function GameStoryCard({ story, position }: { story: server.GameStory; position?: server.PositionHistory }) {
   return (
     <div class="game-story-card">
-      <div class="game-story-score" style={`--story-score: ${story.score * 3.6}deg`}>
+      <div class="game-story-score" title="Performance score based on your positions and play" style={`--story-score: ${story.score * 3.6}deg`}>
         <strong>{story.score}</strong><span>/ 100</span>
       </div>
       <div>
-        <span class="game-story-eyebrow">How this game went</span>
+        <span class="game-story-eyebrow">Performance score</span>
         <h3>{story.title}</h3>
         <p>{story.description}</p>
         {position && <p>{position.firstLosingMove

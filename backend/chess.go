@@ -1657,10 +1657,9 @@ func gameToRecentItem(g Game, opening OpeningInfo, analysis *GameAnalysis) Recen
 		analysisStatus = analysis.Status
 		whiteAccuracy = analysis.WhiteAccuracy
 		blackAccuracy = analysis.BlackAccuracy
-		if analysis.Status == AnalysisStatusDone {
+		if analysis.Status == AnalysisStatusDone && len(analysis.Moves) > 0 {
 			tags := TagGameFromEvals(gameOutcomeForUserGame(g), analysis.Moves, DefaultGameTagThresholds())
-			computed := ClassifyGame(g.Result, g.UserColor, g.EndReason, analysis.Moves, tags)
-			computed = ModulateGameStoryScore(computed, g.UserColor, whiteAccuracy, blackAccuracy, analysis.Moves)
+			computed := buildGameStory(g, analysis, tags)
 			story = &computed
 		}
 	}
@@ -2152,8 +2151,7 @@ func GetGameDetail(ctx *vbeam.Context, req GetGameDetailRequest) (resp GetGameDe
 		history := positionHistory(g.UserColor, analysis.Moves, tagResult.Metrics)
 		resp.Position = &history
 		resp.Tags = tagResult.Tags
-		story := ClassifyGame(g.Result, g.UserColor, g.EndReason, analysis.Moves, tagResult)
-		story = ModulateGameStoryScore(story, g.UserColor, analysis.WhiteAccuracy, analysis.BlackAccuracy, analysis.Moves)
+		story := buildGameStory(g, &analysis, tagResult)
 		resp.Story = &story
 	}
 	return

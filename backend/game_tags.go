@@ -67,9 +67,7 @@ type GameTagResult struct {
 	Metrics GameTagMetrics
 }
 
-// GameStory is a user-relative summary of how the game was decided.  Score is
-// deliberately a "how good did this game feel?" score rather than another
-// accuracy number: getting a winning position still earns credit after a loss.
+// GameStory tells how the game ended and scores the user’s on-board performance.
 type GameStory struct {
 	Category    string `json:"category"`
 	Title       string `json:"title"`
@@ -77,7 +75,18 @@ type GameStory struct {
 	Score       int    `json:"score"`
 }
 
-func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tagged GameTagResult) GameStory {
+func buildGameStory(game Game, analysis *GameAnalysis, tagged GameTagResult) GameStory {
+	timedOut := strings.Contains(strings.ToLower(game.EndReason), "time")
+	story := classifyGame(game.Result, game.UserColor, timedOut, analysis.Moves, tagged)
+	accuracy := analysis.WhiteAccuracy
+	if game.UserColor == "black" {
+		accuracy = analysis.BlackAccuracy
+	}
+	story.Score = scoreGamePerformance(game.Result, game.UserColor, timedOut, accuracy, analysis.Moves)
+	return story
+}
+
+func classifyGame(result, userColor string, timedOut bool, evals []MoveAnalysis, tagged GameTagResult) GameStory {
 	userHadWin := hasGameTag(tagged.Tags, string(TagWhiteHadWin))
 	opponentHadWin := hasGameTag(tagged.Tags, string(TagBlackHadWin))
 	userWonOpening := hasGameTag(tagged.Tags, string(TagWhiteWonOpening))
@@ -86,7 +95,6 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 		userHadWin, opponentHadWin = opponentHadWin, userHadWin
 		userWonOpening, opponentWonOpening = opponentWonOpening, userWonOpening
 	}
-	timedOut := strings.Contains(strings.ToLower(endReason), "timeout") || strings.Contains(strings.ToLower(endReason), "time")
 	if timedOut && (result == "win" || result == "loss") {
 		final := tagged.Metrics.LastWhiteEval
 		if userColor == "black" {
@@ -100,9 +108,9 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 			position = "losing"
 		}
 		if result == "loss" {
-			return GameStory{"time_loss", "Lost on time", "Your clock expired. Your last analyzed position was " + position + ".", 52}
+			return GameStory{Category: "time_loss", Title: "Lost on time", Description: "Your clock expired. Your last analyzed position was " + position + "."}
 		}
-		return GameStory{"time_win", "Won on time", "Your opponent's clock expired. Your last analyzed position was " + position + ".", 76}
+		return GameStory{Category: "time_win", Title: "Won on time", Description: "Your opponent's clock expired. Your last analyzed position was " + position + "."}
 	}
 	earlyMate := false
 	for _, move := range evals {
@@ -115,94 +123,87 @@ func ClassifyGame(result, userColor, endReason string, evals []MoveAnalysis, tag
 	if result == "win" {
 		switch {
 		case earlyMate:
-			return GameStory{"early_checkmate", "Early checkmate", "A decisive attack ended the game before move 20.", 98}
+			return GameStory{Category: "early_checkmate", Title: "Early checkmate", Description: "You had a forced mate within the first 20 moves."}
 		case hasGameTag(tagged.Tags, string(TagGradualOutplay)):
-			return GameStory{"slow_outplay", "Slow outplay", "No single blunder decided it; your advantage grew steadily.", 94}
+			return GameStory{Category: "slow_outplay", Title: "Slow outplay", Description: "No single blunder decided it; your advantage grew steadily."}
 		case userWonOpening:
-			return GameStory{"opening_win", "Opening win", "You earned a decisive advantage in the opening and brought it home.", 90}
+			return GameStory{Category: "opening_win", Title: "Opening win", Description: "You earned a decisive advantage in the opening and brought it home."}
 		case opponentHadWin:
-			return GameStory{"comeback_win", "Comeback win", "Your opponent had a winning position, but you fought back.", 84}
+			return GameStory{Category: "comeback_win", Title: "Comeback win", Description: "Your opponent had a winning position, but you fought back."}
 		case hasGameTag(tagged.Tags, string(TagDecidedBySwing)):
-			return GameStory{"tactical_win", "Tactical breakthrough", "One major middle-game swing decided the result.", 86}
+			return GameStory{Category: "tactical_win", Title: "Tactical breakthrough", Description: "One major middle-game swing decided the result."}
 		default:
-			return GameStory{"converted_win", "Clean conversion", "You reached a winning position and converted it.", 88}
+			return GameStory{Category: "converted_win", Title: "Clean conversion", Description: "You reached a winning position and converted it."}
 		}
 	}
 	if result == "loss" {
 		switch {
 		case userHadWin:
-			return GameStory{"failed_conversion", "Failed conversion", "You did the hard part and reached a winning position, but did not convert it.", 58}
+			return GameStory{Category: "failed_conversion", Title: "Failed conversion", Description: "You did the hard part and reached a winning position, but did not convert it."}
 		case opponentWonOpening:
-			return GameStory{"opening_loss", "Opening loss", "The decisive disadvantage began in the opening.", 18}
+			return GameStory{Category: "opening_loss", Title: "Opening loss", Description: "The decisive disadvantage began in the opening."}
 		case hasGameTag(tagged.Tags, string(TagDecidedBySwing)):
-			return GameStory{"tactical_loss", "Tactical blunder", "One major evaluation swing decided the game.", 24}
+			return GameStory{Category: "tactical_loss", Title: "Tactical blunder", Description: "One major evaluation swing decided the game."}
 		case hasGameTag(tagged.Tags, string(TagGradualOutplay)):
-			return GameStory{"slow_outplay", "Slow outplay", "The position slipped away gradually without one decisive blunder.", 20}
+			return GameStory{Category: "slow_outplay", Title: "Slow outplay", Description: "The position slipped away gradually without one decisive blunder."}
 		default:
-			return GameStory{"loss", "Decisive loss", "Your opponent built and converted the better position.", 28}
+			return GameStory{Category: "loss", Title: "Decisive loss", Description: "Your opponent built and converted the better position."}
 		}
 	}
 	if opponentHadWin {
-		return GameStory{"saved_draw", "Saved game", "You held a draw after your opponent reached a winning position.", 62}
+		return GameStory{Category: "saved_draw", Title: "Saved game", Description: "You held a draw after your opponent reached a winning position."}
 	}
 	if userHadWin {
-		return GameStory{"missed_win", "Missed win", "You reached a winning position before the game ended in a draw.", 55}
+		return GameStory{Category: "missed_win", Title: "Missed win", Description: "You reached a winning position before the game ended in a draw."}
 	}
-	return GameStory{"balanced_draw", "Balanced draw", "Neither player established a sustained winning advantage.", 50}
+	return GameStory{Category: "balanced_draw", Title: "Balanced draw", Description: "Neither player established a sustained winning advantage."}
 }
 
-// ModulateGameStoryScore distinguishes games with the same narrative shape by
-// considering how well both players played, how much chess was played, and any
-// brilliant moves the user found. The category and copy remain narrative facts;
-// only the score is adjusted.
-func ModulateGameStoryScore(story GameStory, userColor string, whiteAccuracy, blackAccuracy float64, moves []MoveAnalysis) GameStory {
-	userAccuracy, opponentAccuracy := whiteAccuracy, blackAccuracy
-	if userColor == "black" {
-		userAccuracy, opponentAccuracy = opponentAccuracy, userAccuracy
-	}
-
-	modifier := 0.0
-	// Accuracy is more trustworthy over a meaningful sample of moves. Weighting
-	// the opponent at 40% makes beating accurate resistance more impressive while
-	// still giving the user's own play the greater influence.
-	if validAccuracy(userAccuracy) && validAccuracy(opponentAccuracy) {
-		reliability := math.Min(1, float64(len(moves))/40)
-		combinedAccuracy := userAccuracy*0.6 + opponentAccuracy*0.4
-		modifier += (combinedAccuracy - 75) * 0.24 * reliability
-	}
-
-	lastMove := 0
+// scoreGamePerformance centers an even game at 50. Positions are graded on a
+// shared scale so one forced mate cannot outweigh sustained play.
+func scoreGamePerformance(result, userColor string, timedOut bool, accuracy float64, moves []MoveAnalysis) int {
+	const closingPlies = 8
+	winningEval := DefaultGameTagThresholds().PracticalWinningEval
+	closingStart := max(0, len(moves)-closingPlies)
+	var total, closing, last float64
 	brilliantMoves := 0
-	for _, move := range moves {
-		if move.MoveNumber > lastMove {
-			lastMove = move.MoveNumber
+	for i, move := range moves {
+		eval := normalizeEval(move)
+		if userColor == "black" {
+			eval = -eval
+		}
+		last = max(-1, min(1, eval/winningEval))
+		total += last
+		if i >= closingStart {
+			closing += last
 		}
 		if move.Color == userColor && move.Brilliant {
 			brilliantMoves++
 		}
 	}
-	// Brilliant ideas are intentionally the strongest modifier, with a cap so
-	// that the underlying story still matters.
-	modifier += float64(min(brilliantMoves, 3) * 8)
 
-	// Very short games contain less evidence of sustained play, while games that
-	// reach a real middlegame or endgame receive a small complexity bonus. Early
-	// checkmates are already a special, high-value story and avoid the short tax.
+	// Average the finish over four moves each so games ending abruptly get
+	// modest credit for a single swing. A flag uses the last analyzed position
+	// for that component and takes its result credit from the board as well.
+	closing /= float64(max(1, len(moves)-closingStart))
+	var outcome float64
 	switch {
-	case lastMove > 0 && lastMove < 10 && story.Category != "early_checkmate":
-		modifier -= 3
-	case lastMove >= 40:
-		modifier += 2
-	case lastMove >= 20:
-		modifier++
+	case timedOut && (result == "win" || result == "loss"):
+		closing = last
+		outcome = last
+	case result == "win":
+		outcome = 1
+	case result == "loss":
+		outcome = -1
 	}
 
-	story.Score = max(0, min(100, story.Score+int(math.Round(modifier))))
-	return story
-}
-
-func validAccuracy(accuracy float64) bool {
-	return accuracy >= 0 && accuracy <= 100
+	score := 50 + 24*total/float64(max(1, len(moves))) + 20*closing + 4*outcome
+	if accuracy > 0 && accuracy <= 100 {
+		reliability := min(1, float64(len(moves))/40)
+		score += max(-3, min(3, (accuracy-75)*0.12)) * reliability
+	}
+	score += float64(min(brilliantMoves, 2) * 2)
+	return max(0, min(100, int(math.Round(score))))
 }
 
 func TagGameFromEvals(result string, evals []MoveAnalysis, thresholds GameTagThresholds) GameTagResult {
